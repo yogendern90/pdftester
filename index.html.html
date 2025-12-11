@@ -1,0 +1,325 @@
+/*
+PDF Utilities Starter (single-file React component)
+
+What this file contains:
+- A production-ready single-file React component (default export) built with Tailwind classes
+- UI scaffold inspired by Smallpdf: tool grid, drag-and-drop upload, file list, progress, preview
+- Hooks to connect with backend endpoints: /api/upload, /api/convert, /api/merge, /api/compress
+- Deployment + architecture notes (at bottom of file)
+
+How to use:
+- Place this file in a Create React App / Vite React app as src/App.jsx (or adjust imports)
+- Tailwind should be configured in the project. You can also use plain CSS by replacing classes.
+
+Notes:
+- This is a frontend scaffold. PDF processing (conversion/compression/merge) must happen server-side or via third-party APIs (LibreOffice, qpdf, Ghostscript, or commercial APIs). See ARCHITECTURE NOTES at the bottom.
+- The UI demonstrates real features and hooks but uses placeholder request flows so you can wire a real backend.
+*/
+
+import React, { useState, useRef } from "react";
+
+function humanFileSize(bytes) {
+  if (bytes === 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
+}
+
+export default function PDFUtilitiesStarter() {
+  const [files, setFiles] = useState([]); // {id,name,size,status,progress,url}
+  const [selectedTool, setSelectedTool] = useState("compress");
+  const inputRef = useRef();
+
+  function handleFiles(fileList) {
+    const incoming = Array.from(fileList).map((f, idx) => ({
+      id: `${Date.now()}-${idx}`,
+      file: f,
+      name: f.name,
+      size: f.size,
+      status: "ready",
+      progress: 0,
+      url: null,
+    }));
+    setFiles((prev) => [...incoming, ...prev]);
+  }
+
+  function onDrop(e) {
+    e.preventDefault();
+    if (e.dataTransfer.files && e.dataTransfer.files.length) {
+      handleFiles(e.dataTransfer.files);
+    }
+  }
+
+  function onSelectFiles(e) {
+    if (e.target.files && e.target.files.length) handleFiles(e.target.files);
+  }
+
+  async function uploadAndRun(tool) {
+    if (!files.length) return alert("Please add one or more files first.");
+    // For each file, POST to /api/upload then call /api/{tool}
+    const updated = [...files];
+    for (let i = 0; i < updated.length; i++) {
+      const fobj = updated[i];
+      fobj.status = "uploading";
+      setFiles([...updated]);
+
+      try {
+        // Demo upload using fetch and FormData
+        const form = new FormData();
+        form.append("file", fobj.file);
+        form.append("tool", tool);
+
+        // Replace /api/upload with your backend endpoint
+        const res = await fetch("/api/upload", {
+          method: "POST",
+          body: form,
+        });
+
+        if (!res.ok) throw new Error(`Upload failed ${res.status}`);
+        const j = await res.json();
+        // server should return { fileId, downloadUrl (optional) }
+        fobj.serverId = j.fileId || null;
+        fobj.status = "processing";
+        fobj.progress = 30;
+        setFiles([...updated]);
+
+        // kick off tool-specific action
+        const conv = await fetch(`/api/${tool}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fileId: fobj.serverId }),
+        });
+
+        if (!conv.ok) throw new Error(`Processing failed ${conv.status}`);
+        const cj = await conv.json();
+
+        // server should return { downloadUrl }
+        fobj.status = "done";
+        fobj.progress = 100;
+        fobj.url = cj.downloadUrl || null;
+        setFiles([...updated]);
+      } catch (err) {
+        console.error(err);
+        fobj.status = "error";
+        setFiles([...updated]);
+      }
+    }
+  }
+
+  function removeFile(id) {
+    setFiles((prev) => prev.filter((f) => f.id !== id));
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-6">
+      <header className="max-w-5xl mx-auto mb-6">
+        <div className="flex items-center justify-between py-6">
+          <div className="flex items-center gap-4">
+            <div className="text-2xl font-bold">PDFLab</div>
+            <div className="text-sm text-gray-500">Utilities for PDF — compress, convert, merge, split</div>
+          </div>
+          <nav className="flex gap-3">
+            <button className="px-4 py-2 rounded-md bg-white shadow-sm">Login</button>
+            <button className="px-4 py-2 rounded-md bg-blue-600 text-white">Upgrade</button>
+          </nav>
+        </div>
+        <div className="rounded-lg border border-dashed border-gray-300 bg-white p-6">
+          <div
+            onDrop={onDrop}
+            onDragOver={(e) => e.preventDefault()}
+            className="flex items-center gap-6"
+          >
+            <div className="flex-1">
+              <h2 className="text-lg font-medium">Drag & drop your files</h2>
+              <p className="text-sm text-gray-500">Drop PDF, DOCX, PPTX or images. Or click to select files.</p>
+              <div className="mt-4">
+                <input
+                  ref={inputRef}
+                  type="file"
+                  multiple
+                  onChange={onSelectFiles}
+                  className="hidden"
+                />
+                <button
+                  onClick={() => inputRef.current && inputRef.current.click()}
+                  className="px-4 py-2 rounded-md bg-slate-800 text-white"
+                >
+                  Choose files
+                </button>
+              </div>
+            </div>
+            <div className="w-56 text-right">
+              <div className="mb-2">Selected tool</div>
+              <select
+                value={selectedTool}
+                onChange={(e) => setSelectedTool(e.target.value)}
+                className="w-full rounded-md border px-3 py-2"
+              >
+                <option value="compress">Compress PDF</option>
+                <option value="convert">PDF → Word</option>
+                <option value="merge">Merge PDFs</option>
+                <option value="split">Split PDF</option>
+                <option value="ocr">OCR (Image → PDF)</option>
+              </select>
+              <div className="mt-4">
+                <button
+                  onClick={() => uploadAndRun(selectedTool)}
+                  className="w-full px-4 py-2 rounded-md bg-green-600 text-white"
+                >
+                  Run {selectedTool}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto">
+        <section className="mb-6">
+          <h3 className="text-lg font-semibold mb-3">Files</h3>
+          <div className="bg-white rounded-lg shadow-sm p-4">
+            {files.length === 0 && (
+              <div className="text-gray-500">No files added. Drag files above or click Choose files.</div>
+            )}
+            {files.map((f) => (
+              <div key={f.id} className="flex items-center justify-between gap-4 py-2 border-b last:border-b-0">
+                <div>
+                  <div className="font-medium">{f.name}</div>
+                  <div className="text-xs text-gray-500">{humanFileSize(f.size)} — {f.status}</div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="w-40">
+                    <div className="h-2 bg-gray-200 rounded overflow-hidden">
+                      <div
+                        style={{ width: `${f.progress}%` }}
+                        className={`h-full ${f.status === 'error' ? 'bg-red-500' : 'bg-blue-600'}`}
+                      />
+                    </div>
+                  </div>
+
+                  {f.status === "done" && f.url && (
+                    <a className="underline text-sm" href={f.url} target="_blank" rel="noreferrer">Download</a>
+                  )}
+
+                  <button onClick={() => removeFile(f.id)} className="text-sm text-red-500">Remove</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="mb-12">
+          <h3 className="text-lg font-semibold mb-3">Popular Tools</h3>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[
+              { key: 'compress', title: 'Compress PDF', desc: 'Reduce PDF size for sharing.' },
+              { key: 'merge', title: 'Merge PDFs', desc: 'Combine multiple PDFs into one.' },
+              { key: 'split', title: 'Split PDF', desc: 'Extract pages to create new PDFs.' },
+              { key: 'convert', title: 'PDF → Word', desc: 'Convert PDF to editable DOCX.' },
+              { key: 'ocr', title: 'OCR', desc: 'Extract text from images and scanned PDFs.' },
+              { key: 'protect', title: 'Protect', desc: 'Add password and permissions.' },
+            ].map((t) => (
+              <div key={t.key} className="p-4 rounded-lg bg-white shadow-sm">
+                <div className="font-medium mb-1">{t.title}</div>
+                <div className="text-sm text-gray-500 mb-3">{t.desc}</div>
+                <div className="flex gap-2">
+                  <button onClick={() => setSelectedTool(t.key)} className="px-3 py-1 rounded border">Open</button>
+                  <button onClick={() => { setSelectedTool(t.key); uploadAndRun(t.key); }} className="px-3 py-1 rounded bg-blue-600 text-white">Run</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <footer className="text-sm text-gray-500">Built with ❤️ — PDFLab starter UI. Connect a backend to add real conversions.</footer>
+      </main>
+    </div>
+  );
+}
+
+/*
+ARCHITECTURE NOTES & SUGGESTIONS
+
+Frontend:
+- Use this React component as the landing page for file utilities.
+- Add routes for /tools/:tool for deep linking (React Router or Next.js pages).
+- Use client-side upload with signed URLs for large files (S3 presigned POST/PUT).
+- Provide user accounts and a storage quota (Auth0/Firebase/Auth) and Stripe for payments.
+
+Backend options (choose based on scale):
+1) Serverless functions (recommended for MVP)
+   - AWS Lambda + API Gateway or Vercel/Netlify functions.
+   - Upload: Accept multipart upload, store raw file to S3. Return fileId and presigned download.
+   - Jobs: Push a job to a queue (SQS/RabbitMQ) for processing.
+   - Workers: Use container-based workers for heavy processing.
+
+2) Containerized microservices
+   - Node/Express or FastAPI for API.
+   - Worker pool: Python or Node workers performing conversions with LibreOffice, qpdf, ghostscript, or OCR using Tesseract.
+   - Use Redis + BullMQ for job queue.
+
+Processing tools:
+- PDF compression: qpdf, ghostscript
+- PDF ↔ Office conversions: LibreOffice headless ("libreoffice --headless --convert-to pdf"), unoconv
+- OCR: Tesseract + language packs
+- Merge / Split: PyPDF2 (Python) or pdf-lib (Node)
+- DOCX conversion: use LibreOffice or commercial API for higher fidelity
+
+Storage:
+- Amazon S3 for file storage, enable lifecycle rules (auto-delete after X days for anonymous users)
+- Use signed URLs for direct uploads and downloads
+
+Security & Privacy:
+- Always serve files over HTTPS
+- Auto-delete anonymous user files after short TTL (e.g., 24 hours)
+- For paid users, extend retention and create user buckets or prefixes.
+- Scan uploads for malware if you allow arbitrary file types.
+
+Scaling & Cost control:
+- Throttle concurrent jobs per user and file size limits
+- Use ephemeral worker pool that scales with queue length
+- Consider using specialized commercial APIs (e.g., Adobe PDF Services, Cloudmersive) if you can't manage conversion fidelity in-house
+
+Monetization ideas:
+- Freemium: small number of free conversions per day, higher quality or priority for paid users
+- Subscription tiers: basic (compress/merge), pro (OCR, high-quality conversions), business (team seats, SSO)
+- Offer API access with paid plans
+
+Sample backend endpoints (REST)
+- POST /api/upload -> { fileId }
+- POST /api/compress { fileId } -> { jobId }
+- POST /api/merge { fileIds[] } -> { jobId }
+- POST /api/convert { fileId, target } -> { jobId }
+- GET /api/job-status?jobId= -> { status, progress, downloadUrl }
+- GET /api/download?fileId= -> redirect to S3 presigned URL
+
+Analytics & observability:
+- Track success, failure, conversion time per tool
+- Log file sizes, number of pages, MIME types
+- Use Sentry/LogDNA/CloudWatch for errors
+
+Legal & Compliance:
+- Provide clear Terms of Service and Privacy Policy
+- Offer an option to request deletion of files immediately
+- If processing sensitive docs, offer an enterprise on-premise solution
+
+Starter stack suggestion:
+- Frontend: React + Tailwind + Vite
+- Backend: Node/Express on Vercel or FastAPI on AWS Lambda (via Mangum) + S3 + Redis
+- Workers: Docker containers running LibreOffice/Tesseract + job consumer
+- Payments: Stripe
+
+Design tips to emulate Smallpdf:
+- Keep above-the-fold UI minimal: upload + tool selector
+- Provide fast feedback (progress bars) and short retention for anonymous users
+- Use large call-to-action buttons, clear microcopy about file retention
+- Mobile-first responsive design
+
+
+That's a full starter you can copy into a React app. If you'd like, I can:
+- generate the backend Node/Express example (with S3 presigned uploads + qpdf commands)
+- create a Next.js + API routes version ready for Vercel
+- scaffold a Docker Compose setup for local testing with LibreOffice + Tesseract
+
+Tell me which one you'd like (I will create it right here). */
